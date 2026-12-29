@@ -1,6 +1,7 @@
 """Stores all sorts of Dataclasses, Enums or Factories to help with the
 CasadiBackend."""
 
+import copy
 import os
 import random
 import subprocess
@@ -130,7 +131,7 @@ class SolverFactory:
         discrete: DiscreteVars = None,
         equalities: list[bool] = None,
     ) -> ca.Function:
-        options = self.options.options
+        options = copy.deepcopy(self.options.options)
         solver_name = self.options.name.casefold()
 
         if solver_name == Solvers.ipopt:
@@ -177,6 +178,7 @@ class SolverFactory:
                 "print_level": 0,
             },
         }
+        options = copy.deepcopy(options)
         default_solver_opts = options.pop("fatrop", {})
         opts = {**default_opts, **options}
         opts["fatrop"].update(default_solver_opts)
@@ -205,6 +207,7 @@ class SolverFactory:
                 "print_level": 0,
             },
         }
+        options = copy.deepcopy(options)
         ipopt_ = options.pop("ipopt", {})
         opts = {**default_opts, **options}
         opts["ipopt"].update(ipopt_)
