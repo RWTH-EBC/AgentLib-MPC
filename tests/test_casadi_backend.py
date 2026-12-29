@@ -6,6 +6,7 @@ import pytest
 from agentlib_mpc.data_structures.casadi_utils import (
     CasadiDiscretizationOptions,
     SolverFactory,
+    SolverOptions,
 )
 from agentlib_mpc.data_structures.mpc_datamodels import VariableReference
 from agentlib_mpc.models.casadi_model import CasadiState
@@ -159,3 +160,67 @@ def test_create_backend(example_backend):
     nlp_in = dis._mpc_inputs_to_nlp_inputs()
     assert ca.vertcat(*dis.opt_vars_lb).shape[0] == nlp_in["lbx"].shape[0]
     assert ca.vertcat(*dis.opt_vars_ub).shape[0] == nlp_in["ubx"].shape[0]
+
+
+@pytest.mark.parametrize(
+    ("solver_name", "nested_key", "nested_opts"),
+    [
+        ("ipopt", "ipopt", {"max_iter": 500, "tol": 1e-6}),
+        ("fatrop", "fatrop", {"max_iter": 250, "tol": 1e-5}),
+    ],
+)
+def test_solver_factory_does_not_mutate_solver_options(
+    monkeypatch, solver_name, nested_key, nested_opts
+):
+    """Repeated solver creation must not mutate configured nested solver options."""
+    x = ca.MX.sym("x")
+    nlp = {"x": x, "f": x**2, "g": x}
+    configured = {nested_key: dict(nested_opts), "print_time": True}
+    solver_options = SolverOptions(name=solver_name, options=configured)
+    factory = SolverFactory(
+        do_jit=False,
+        options=solver_options,
+        logger=logging.getLogger(__name__),
+    )
+
+    recorded_opts = []
+
+    def fake_make_casadi_nlp(problem, solver, opts, problem_type="nlp"):
+        recorded_opts.append(opts)
+        return "mock-solver"
+
+    monkeypatch.setattr(factory, "make_casadi_nlp", fake_make_casadi_nlp)
+
+    factory.create_solver(nlp=nlp, equalities=[True])
+    factory.create_solver(nlp=nlp, equalities=[True])
+
+    assert solver_options.options == {nested_key: nested_opts, "print_time": True}
+    assert len(recorded_opts) == 2
+    assert recorded_opts[0] == recorded_opts[1]
+    for key, val in nested_opts.items():
+        assert recorded_opts[0][nested_key][key] == val
+        assert recorded_opts[1][nested_key][key] == val
+
+
+def test_solver_factory_ipopt_real_rebuild_preserves_options():
+    """Rebuilding a real CasADi IPOPT solver keeps configured IPOPT options intact."""
+    x = ca.MX.sym("x")
+    nlp = {"x": x, "f": (x - 1) ** 2}
+    solver_options = SolverOptions(
+        name="ipopt",
+        options={"ipopt": {"max_iter": 250, "tol": 1e-6}},
+    )
+    factory = SolverFactory(
+        do_jit=False,
+        options=solver_options,
+        logger=logging.getLogger(__name__),
+    )
+
+    solver_1 = factory.create_solver(nlp=nlp)
+    assert "ipopt" in solver_options.options
+    assert solver_options.options["ipopt"] == {"max_iter": 250, "tol": 1e-6}
+
+    solver_2 = factory.create_solver(nlp=nlp)
+    assert solver_options.options["ipopt"] == {"max_iter": 250, "tol": 1e-6}
+    assert float(solver_1(x0=0)["x"]) == pytest.approx(1.0, abs=1e-4)
+    assert float(solver_2(x0=0)["x"]) == pytest.approx(1.0, abs=1e-4)
